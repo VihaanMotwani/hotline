@@ -29,6 +29,10 @@ async function main(): Promise<void> {
     await showStatus(parseFlags(arguments_.slice(1)));
     return;
   }
+  if (arguments_[0] === "dashboard") {
+    await showDashboard(parseFlags(arguments_.slice(1)));
+    return;
+  }
   if (arguments_[0] === "pause" || arguments_[0] === "resume") {
     await setPaused(arguments_[0] === "pause", parseFlags(arguments_.slice(1)));
     return;
@@ -129,6 +133,11 @@ async function main(): Promise<void> {
               inviteCode: requiredInviteCode(body),
               repository,
             }),
+            dashboardUrl: createDashboardUrl({
+              relayUrl,
+              roomId: body.roomId,
+              memberToken: body.memberToken,
+            }),
           }
         : { roomId: body.roomId, memberName };
     process.stdout.write(`${JSON.stringify(output)}\n`);
@@ -143,6 +152,12 @@ async function main(): Promise<void> {
               roomId: body.roomId,
               inviteCode: requiredInviteCode(body),
               repository,
+            }),
+            "Watch the room live:",
+            createDashboardUrl({
+              relayUrl,
+              roomId: body.roomId,
+              memberToken: body.memberToken,
             }),
           ].join("\n\n")
         : `Joined room ${body.roomId} as ${memberName}`;
@@ -192,6 +207,18 @@ function parseInvitation(value: string): HotlineInvitation {
 function requiredInviteCode(response: RoomMembershipResponse): string {
   if (!response.inviteCode) throw new Error("Relay response is missing an invite code");
   return response.inviteCode;
+}
+
+function createDashboardUrl(config: Pick<HotlineConfig, "relayUrl" | "roomId" | "memberToken">): string {
+  return `${config.relayUrl.replace(/\/$/, "")}/rooms/${encodeURIComponent(config.roomId)}#token=${encodeURIComponent(config.memberToken)}`;
+}
+
+async function showDashboard(flags: Map<string, string | true>): Promise<void> {
+  const config = await readConfig();
+  const dashboardUrl = createDashboardUrl(config);
+  process.stdout.write(
+    flags.has("json") ? `${JSON.stringify({ dashboardUrl })}\n` : `${dashboardUrl}\n`,
+  );
 }
 
 async function showStatus(flags: Map<string, string | true>): Promise<void> {

@@ -18,6 +18,10 @@ async function main() {
         await showStatus(parseFlags(arguments_.slice(1)));
         return;
     }
+    if (arguments_[0] === "dashboard") {
+        await showDashboard(parseFlags(arguments_.slice(1)));
+        return;
+    }
     if (arguments_[0] === "pause" || arguments_[0] === "resume") {
         await setPaused(arguments_[0] === "pause", parseFlags(arguments_.slice(1)));
         return;
@@ -100,6 +104,11 @@ async function main() {
                     inviteCode: requiredInviteCode(body),
                     repository,
                 }),
+                dashboardUrl: createDashboardUrl({
+                    relayUrl,
+                    roomId: body.roomId,
+                    memberToken: body.memberToken,
+                }),
             }
             : { roomId: body.roomId, memberName };
         process.stdout.write(`${JSON.stringify(output)}\n`);
@@ -114,6 +123,12 @@ async function main() {
                     roomId: body.roomId,
                     inviteCode: requiredInviteCode(body),
                     repository,
+                }),
+                "Watch the room live:",
+                createDashboardUrl({
+                    relayUrl,
+                    roomId: body.roomId,
+                    memberToken: body.memberToken,
                 }),
             ].join("\n\n")
             : `Joined room ${body.roomId} as ${memberName}`;
@@ -156,6 +171,14 @@ function requiredInviteCode(response) {
     if (!response.inviteCode)
         throw new Error("Relay response is missing an invite code");
     return response.inviteCode;
+}
+function createDashboardUrl(config) {
+    return `${config.relayUrl.replace(/\/$/, "")}/rooms/${encodeURIComponent(config.roomId)}#token=${encodeURIComponent(config.memberToken)}`;
+}
+async function showDashboard(flags) {
+    const config = await readConfig();
+    const dashboardUrl = createDashboardUrl(config);
+    process.stdout.write(flags.has("json") ? `${JSON.stringify({ dashboardUrl })}\n` : `${dashboardUrl}\n`);
 }
 async function showStatus(flags) {
     const config = await readConfig();

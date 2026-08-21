@@ -79,10 +79,13 @@ From the shared-project root, run:
 ```bash
 hotline room join '<HOTLINE_INVITE>' --name bob
 hotline status --json
+hotline dashboard
 ```
 
 The invite supplies all other join fields. The relay rejects another member
-after the two-person room is full.
+after the two-person room is full. `hotline dashboard` prints Bob's private
+viewer link for the live shared coordination console. Treat the complete link
+as a secret because its URL fragment contains Bob's room token.
 
 ## 6. Keep the connector running
 

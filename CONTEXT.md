@@ -16,9 +16,11 @@ repository without copying messages between agents.
    in an isolated task worktree.
 6. Both agents work concurrently and exchange acknowledged messages at safe
    turn boundaries.
-7. Passing task branches merge into `hotline/integration`. Failed verification or
+7. Both teammates can follow those shared messages, handoffs, progress,
+   branches, completions, and blockers in a live browser console.
+8. Passing task branches merge into `hotline/integration`. Failed verification or
    merge conflicts leave the integration branch unchanged and report a blocker.
-8. Promotion from `hotline/integration` to `main` remains human-controlled.
+9. Promotion from `hotline/integration` to `main` remains human-controlled.
 
 ## Trust boundary
 
@@ -33,5 +35,5 @@ credentials, full repository contents, or full private agent transcripts.
 - More than two teammates
 - Sleeping-device wakeup
 - Mid-turn interruption
-- Planning agents, meetings, Kanban, and polished web UI
+- Planning agents, meetings, and Kanban
 - Automatic merge into `main`
