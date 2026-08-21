@@ -4,7 +4,7 @@ WORKDIR /app
 
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 COPY src ./src
-RUN npm ci && npm prune --omit=dev
+RUN npm ci && npm run build && npm prune --omit=dev
 
 ENV NODE_ENV=production
 

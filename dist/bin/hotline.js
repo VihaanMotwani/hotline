@@ -1,0 +1,504 @@
+#!/usr/bin/env node
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { runCodexTask } from "../codex/app-server-client.js";
+import { integrateTaskWorktree, prepareTaskWorktree } from "../git/worktrees.js";
+import { startRelayServer } from "../relay/server.js";
+const execute = promisify(execFile);
+async function main() {
+    const arguments_ = process.argv.slice(2);
+    if (arguments_[0] === "setup") {
+        await setupCodex(parseFlags(arguments_.slice(1)));
+        return;
+    }
+    if (arguments_[0] === "status") {
+        await showStatus(parseFlags(arguments_.slice(1)));
+        return;
+    }
+    if (arguments_[0] === "pause" || arguments_[0] === "resume") {
+        await setPaused(arguments_[0] === "pause", parseFlags(arguments_.slice(1)));
+        return;
+    }
+    if (arguments_[0] === "connect") {
+        const flags = parseFlags(arguments_.slice(1));
+        if (flags.has("once"))
+            await connectOnce(flags);
+        else
+            await connectContinuously(flags);
+        return;
+    }
+    if (arguments_[0] === "relay" && arguments_[1] === "start") {
+        await runRelay(parseFlags(arguments_.slice(2)));
+        return;
+    }
+    if (arguments_[0] === "invite" && arguments_[1] === "inspect") {
+        const invite = arguments_[2];
+        if (!invite)
+            throw new Error("Usage: hotline invite inspect INVITE [--json]");
+        const flags = parseFlags(arguments_.slice(3));
+        const invitation = parseInvitation(invite);
+        const output = {
+            relayUrl: invitation.relayUrl,
+            roomId: invitation.roomId,
+            repository: invitation.repository,
+        };
+        process.stdout.write(flags.has("json")
+            ? `${JSON.stringify(output)}\n`
+            : [
+                `Relay: ${output.relayUrl}`,
+                `Room: ${output.roomId}`,
+                `Repository: ${output.repository}`,
+            ].join("\n") + "\n");
+        return;
+    }
+    const action = arguments_[1];
+    if (arguments_[0] !== "room" || (action !== "create" && action !== "join")) {
+        throw new Error("Usage: hotline room create --relay URL --name NAME [--repo URL] | hotline room join INVITE --name NAME");
+    }
+    const inviteArgument = action === "join" && arguments_[2] && !arguments_[2].startsWith("--")
+        ? arguments_[2]
+        : undefined;
+    const flags = parseFlags(arguments_.slice(inviteArgument ? 3 : 2));
+    const invitation = inviteArgument ? parseInvitation(inviteArgument) : undefined;
+    const relayUrl = (invitation?.relayUrl ?? requiredFlag(flags, "relay")).replace(/\/$/, "");
+    const memberName = requiredFlag(flags, "name");
+    const repository = invitation?.repository ?? optionalFlag(flags, "repo") ?? (await detectRepository());
+    const roomId = action === "join" ? invitation?.roomId ?? requiredFlag(flags, "room") : undefined;
+    const inviteCode = action === "join" ? invitation?.inviteCode ?? requiredFlag(flags, "invite") : undefined;
+    const endpoint = action === "create" ? "/v1/rooms" : `/v1/rooms/${roomId}/join`;
+    const response = await fetch(`${relayUrl}${endpoint}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ memberName, repository, inviteCode }),
+    });
+    const body = (await response.json());
+    if (!response.ok) {
+        throw new Error(body.error ?? `Relay returned HTTP ${response.status}`);
+    }
+    const configDirectory = path.join(process.cwd(), ".hotline");
+    await mkdir(configDirectory, { recursive: true });
+    await writeFile(path.join(configDirectory, "config.json"), `${JSON.stringify({
+        relayUrl,
+        roomId: body.roomId,
+        memberId: body.memberId,
+        memberName,
+        memberToken: body.memberToken,
+        repository,
+    }, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+    await excludeLocalHotlineDirectory(process.cwd());
+    if (flags.has("json")) {
+        const output = action === "create"
+            ? {
+                roomId: body.roomId,
+                inviteCode: body.inviteCode,
+                invite: createInvitation({
+                    relayUrl,
+                    roomId: body.roomId,
+                    inviteCode: requiredInviteCode(body),
+                    repository,
+                }),
+            }
+            : { roomId: body.roomId, memberName };
+        process.stdout.write(`${JSON.stringify(output)}\n`);
+    }
+    else {
+        const message = action === "create"
+            ? [
+                `Room ${body.roomId} created.`,
+                "Share this one-time invite with your teammate:",
+                createInvitation({
+                    relayUrl,
+                    roomId: body.roomId,
+                    inviteCode: requiredInviteCode(body),
+                    repository,
+                }),
+            ].join("\n\n")
+            : `Joined room ${body.roomId} as ${memberName}`;
+        process.stdout.write(`${message}\n`);
+    }
+}
+function createInvitation(invitation) {
+    const url = new URL("hotline://join");
+    url.searchParams.set("relay", invitation.relayUrl);
+    url.searchParams.set("room", invitation.roomId);
+    url.searchParams.set("invite", invitation.inviteCode);
+    url.searchParams.set("repo", invitation.repository);
+    return url.toString();
+}
+function parseInvitation(value) {
+    let url;
+    try {
+        url = new URL(value);
+    }
+    catch {
+        throw new Error("Invalid Hotline invite");
+    }
+    if (url.protocol !== "hotline:" || url.hostname !== "join") {
+        throw new Error("Invalid Hotline invite");
+    }
+    const requiredParameter = (name) => {
+        const item = url.searchParams.get(name);
+        if (!item)
+            throw new Error("Invalid Hotline invite");
+        return item;
+    };
+    return {
+        relayUrl: requiredParameter("relay"),
+        roomId: requiredParameter("room"),
+        inviteCode: requiredParameter("invite"),
+        repository: requiredParameter("repo"),
+    };
+}
+function requiredInviteCode(response) {
+    if (!response.inviteCode)
+        throw new Error("Relay response is missing an invite code");
+    return response.inviteCode;
+}
+async function showStatus(flags) {
+    const config = await readConfig();
+    const response = await fetch(`${config.relayUrl}/v1/rooms/${config.roomId}/status`, {
+        headers: { authorization: `Bearer ${config.memberToken}` },
+    });
+    const body = (await response.json());
+    if (!response.ok)
+        throw new Error(body.error ?? `Relay returned HTTP ${response.status}`);
+    const status = {
+        roomId: config.roomId,
+        memberName: config.memberName,
+        paused: config.paused ?? false,
+        peer: body.peer ?? null,
+    };
+    process.stdout.write(flags.has("json") ? `${JSON.stringify(status)}\n` : `${JSON.stringify(status, null, 2)}\n`);
+}
+async function setPaused(paused, flags) {
+    const configPath = hotlineConfigPath();
+    const config = await readConfig();
+    config.paused = paused;
+    await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, {
+        encoding: "utf8",
+        mode: 0o600,
+    });
+    const result = { type: paused ? "connector.paused" : "connector.resumed" };
+    process.stdout.write(flags.has("json")
+        ? `${JSON.stringify(result)}\n`
+        : paused
+            ? "Hotline connector paused.\n"
+            : "Hotline connector resumed.\n");
+}
+async function setupCodex(flags) {
+    const command = process.env.HOTLINE_CODEX_CLI_COMMAND ?? "codex";
+    const baseArguments = parseCodexArguments(process.env.HOTLINE_CODEX_CLI_ARGS_JSON) ?? [];
+    const authentication = await runExternal(command, [...baseArguments, "login", "status"]);
+    if (!authentication.stdout.includes("ChatGPT")) {
+        throw new Error("Codex must be signed in with ChatGPT subscription access");
+    }
+    const mcpPath = fileURLToPath(new URL("./hotline-mcp.ts", import.meta.url));
+    await runExternal(command, [
+        ...baseArguments,
+        "mcp",
+        "add",
+        "hotline",
+        "--",
+        process.execPath,
+        mcpPath,
+    ]);
+    const result = {
+        type: "setup.ready",
+        authentication: "ChatGPT",
+        mcpServer: "hotline",
+    };
+    process.stdout.write(flags.has("json")
+        ? `${JSON.stringify(result)}\n`
+        : "Hotline is connected to your ChatGPT-authenticated Codex installation.\n");
+}
+async function runExternal(command, arguments_) {
+    try {
+        return await execute(command, arguments_, { encoding: "utf8", env: process.env });
+    }
+    catch (error) {
+        const stderr = error.stderr?.trim();
+        throw new Error(stderr || `${command} exited unsuccessfully`);
+    }
+}
+async function runRelay(flags) {
+    const hostValue = flags.get("host");
+    const portValue = flags.get("port");
+    const host = typeof hostValue === "string" ? hostValue : "127.0.0.1";
+    const port = typeof portValue === "string" ? Number.parseInt(portValue, 10) : 8787;
+    if (!Number.isInteger(port) || port < 0 || port > 65_535) {
+        throw new Error("--port must be an integer between 0 and 65535");
+    }
+    const relay = await startRelayServer({
+        dataDirectory: requiredFlag(flags, "data-dir"),
+        host,
+        port,
+    });
+    if (flags.has("json")) {
+        process.stdout.write(`${JSON.stringify({ type: "relay.ready", url: relay.url })}\n`);
+    }
+    else {
+        process.stdout.write(`Hotline relay ready at ${relay.url}\n`);
+    }
+    await new Promise((resolve) => {
+        process.once("SIGINT", resolve);
+        process.once("SIGTERM", resolve);
+    });
+    await relay.close();
+}
+async function connectOnce(flags, suppressEmptyOutput = false) {
+    const configPath = hotlineConfigPath();
+    const config = await readConfig();
+    if (config.paused) {
+        if (flags.has("json") && !suppressEmptyOutput)
+            process.stdout.write("[]\n");
+        return;
+    }
+    const response = await fetch(`${config.relayUrl}/v1/rooms/${config.roomId}/events?after=${config.cursor ?? 0}`, { headers: { authorization: `Bearer ${config.memberToken}` } });
+    const body = (await response.json());
+    if (!response.ok || !body.events) {
+        throw new Error(body.error ?? `Relay returned HTTP ${response.status}`);
+    }
+    for (const event of body.events) {
+        if (event.type === "task.delegated") {
+            try {
+                const worktree = process.env.HOTLINE_SKIP_GIT === "1"
+                    ? { directory: process.cwd() }
+                    : await prepareTaskWorktree({
+                        repositoryRoot: process.cwd(),
+                        memberName: config.memberName,
+                        taskId: event.eventId,
+                    });
+                const result = await runCodexTask({
+                    cwd: worktree.directory,
+                    title: requiredString(event.payload, "title"),
+                    instructions: requiredString(event.payload, "instructions"),
+                    hotlineConfigPath: configPath,
+                    threadId: config.workerThreadId,
+                    command: process.env.HOTLINE_CODEX_COMMAND,
+                    arguments: parseCodexArguments(process.env.HOTLINE_CODEX_ARGS_JSON),
+                });
+                config.workerThreadId = result.threadId;
+                config.workerDirectory = worktree.directory;
+                const integration = "branch" in worktree
+                    ? await integrateTaskWorktree({
+                        repositoryRoot: process.cwd(),
+                        worktree,
+                        taskId: event.eventId,
+                        verificationCommand: config.verificationCommand,
+                    })
+                    : {};
+                await sendEvent(config, "task.completed", {
+                    taskEventId: event.eventId,
+                    ...result,
+                    ...integration,
+                });
+            }
+            catch (error) {
+                await sendEvent(config, "task.blocked", {
+                    taskEventId: event.eventId,
+                    reason: error instanceof Error ? error.message : String(error),
+                });
+            }
+        }
+        if (event.type === "message.sent" ||
+            event.type === "task.reported" ||
+            event.type === "review.requested") {
+            const turn = coordinationTurn(event.type, event.payload);
+            const result = await runCodexTask({
+                cwd: config.workerDirectory ?? process.cwd(),
+                title: turn.title,
+                instructions: turn.instructions,
+                hotlineConfigPath: configPath,
+                threadId: config.workerThreadId,
+                command: process.env.HOTLINE_CODEX_COMMAND,
+                arguments: parseCodexArguments(process.env.HOTLINE_CODEX_ARGS_JSON),
+            });
+            config.workerThreadId = result.threadId;
+            await sendEvent(config, "message.delivered", {
+                messageEventId: event.eventId,
+                sourceEventType: event.type,
+                ...result,
+            });
+        }
+        await acknowledgeEvent(config, event.eventId);
+    }
+    const latestSequence = body.events.at(-1)?.sequence;
+    if (latestSequence !== undefined) {
+        config.cursor = latestSequence;
+        await writeFile(configPath, `${JSON.stringify(config, null, 2)}\n`, {
+            encoding: "utf8",
+            mode: 0o600,
+        });
+    }
+    if (flags.has("json") && (!suppressEmptyOutput || body.events.length > 0)) {
+        process.stdout.write(`${JSON.stringify(body.events)}\n`);
+    }
+    else if (!flags.has("json")) {
+        for (const event of body.events)
+            process.stdout.write(`${JSON.stringify(event)}\n`);
+    }
+}
+function hotlineConfigPath() {
+    return path.join(process.cwd(), ".hotline/config.json");
+}
+async function readConfig() {
+    return JSON.parse(await readFile(hotlineConfigPath(), "utf8"));
+}
+async function connectContinuously(flags) {
+    const pollValue = flags.get("poll-ms");
+    const pollMilliseconds = typeof pollValue === "string" ? Number.parseInt(pollValue, 10) : 1_000;
+    if (!Number.isFinite(pollMilliseconds) || pollMilliseconds < 10) {
+        throw new Error("--poll-ms must be an integer of at least 10");
+    }
+    let stopping = false;
+    const stop = () => {
+        stopping = true;
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    if (flags.has("json")) {
+        process.stdout.write(`${JSON.stringify({ type: "connector.ready" })}\n`);
+    }
+    else {
+        process.stdout.write("Hotline connector ready.\n");
+    }
+    try {
+        while (!stopping) {
+            await connectOnce(flags, true);
+            if (!stopping)
+                await new Promise((resolve) => setTimeout(resolve, pollMilliseconds));
+        }
+    }
+    finally {
+        process.off("SIGINT", stop);
+        process.off("SIGTERM", stop);
+    }
+}
+async function sendEvent(config, type, payload) {
+    const response = await fetch(`${config.relayUrl}/v1/rooms/${config.roomId}/events`, {
+        method: "POST",
+        headers: {
+            authorization: `Bearer ${config.memberToken}`,
+            "content-type": "application/json",
+        },
+        body: JSON.stringify({ type, payload }),
+    });
+    const body = (await response.json());
+    if (!response.ok)
+        throw new Error(body.error ?? `Relay returned HTTP ${response.status}`);
+}
+async function acknowledgeEvent(config, eventId) {
+    const response = await fetch(`${config.relayUrl}/v1/rooms/${config.roomId}/events/${eventId}/ack`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${config.memberToken}` },
+    });
+    const body = (await response.json());
+    if (!response.ok)
+        throw new Error(body.error ?? `Relay returned HTTP ${response.status}`);
+}
+function requiredString(value, key) {
+    const item = value[key];
+    if (typeof item !== "string" || item.length === 0) {
+        throw new Error(`Received task is missing ${key}`);
+    }
+    return item;
+}
+function coordinationTurn(type, payload) {
+    if (type === "message.sent") {
+        return {
+            title: "Follow-up message from your Hotline peer",
+            instructions: requiredString(payload, "message"),
+        };
+    }
+    if (type === "task.reported") {
+        return {
+            title: "Task update from your Hotline peer",
+            instructions: [
+                `Status: ${requiredString(payload, "status")}`,
+                `Summary: ${requiredString(payload, "summary")}`,
+            ].join("\n"),
+        };
+    }
+    const branch = typeof payload.branch === "string" ? `\nBranch: ${payload.branch}` : "";
+    return {
+        title: "Review request from your Hotline peer",
+        instructions: `Review request: ${requiredString(payload, "summary")}${branch}`,
+    };
+}
+function parseCodexArguments(value) {
+    if (value === undefined)
+        return undefined;
+    const parsed = JSON.parse(value);
+    if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === "string")) {
+        throw new Error("HOTLINE_CODEX_ARGS_JSON must be a JSON array of strings");
+    }
+    return parsed;
+}
+async function excludeLocalHotlineDirectory(repositoryRoot) {
+    const gitDirectory = path.join(repositoryRoot, ".git");
+    try {
+        const stats = await import("node:fs/promises").then(({ stat }) => stat(gitDirectory));
+        if (!stats.isDirectory())
+            return;
+        const excludePath = path.join(gitDirectory, "info", "exclude");
+        const current = await readFile(excludePath, "utf8").catch(() => "");
+        if (current.split("\n").includes(".hotline/"))
+            return;
+        await mkdir(path.dirname(excludePath), { recursive: true });
+        await appendFile(excludePath, `${current.endsWith("\n") || current.length === 0 ? "" : "\n"}.hotline/\n`, "utf8");
+    }
+    catch {
+        // Non-Git directories remain useful for relay-only development and tests.
+    }
+}
+function parseFlags(arguments_) {
+    const flags = new Map();
+    for (let index = 0; index < arguments_.length; index += 1) {
+        const argument = arguments_[index];
+        if (!argument?.startsWith("--")) {
+            throw new Error(`Unexpected argument: ${argument ?? ""}`);
+        }
+        const name = argument.slice(2);
+        if (name === "json" || name === "once") {
+            flags.set(name, true);
+            continue;
+        }
+        const value = arguments_[index + 1];
+        if (!value || value.startsWith("--")) {
+            throw new Error(`Missing value for --${name}`);
+        }
+        flags.set(name, value);
+        index += 1;
+    }
+    return flags;
+}
+function requiredFlag(flags, name) {
+    const value = flags.get(name);
+    if (typeof value !== "string") {
+        throw new Error(`Missing required flag --${name}`);
+    }
+    return value;
+}
+function optionalFlag(flags, name) {
+    const value = flags.get(name);
+    return typeof value === "string" ? value : undefined;
+}
+async function detectRepository() {
+    try {
+        const result = await runExternal("git", ["remote", "get-url", "origin"]);
+        const repository = result.stdout.trim();
+        if (repository)
+            return repository;
+    }
+    catch {
+        // The user-facing error below covers non-Git directories and missing origins.
+    }
+    throw new Error("Missing --repo and unable to detect the Git origin from this directory");
+}
+main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+});
