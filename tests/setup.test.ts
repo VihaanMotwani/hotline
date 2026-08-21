@@ -7,8 +7,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const cliPath = path.join(projectRoot, "src/bin/hotline.ts");
-const mcpPath = path.join(projectRoot, "src/bin/hotline-mcp.ts");
+const cliPath = path.join(projectRoot, "dist/bin/hotline.js");
+const mcpPath = path.join(projectRoot, "dist/bin/hotline-mcp.js");
 const fakeCodexCliPath = path.join(projectRoot, "tests/fixtures/fake-codex-cli.ts");
 
 test("setup verifies subscription auth and installs the Hotline MCP server", async () => {

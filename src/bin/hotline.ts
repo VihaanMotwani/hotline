@@ -240,10 +240,10 @@ async function setupCodex(flags: Map<string, string | true>): Promise<void> {
   const command = process.env.HOTLINE_CODEX_CLI_COMMAND ?? "codex";
   const baseArguments = parseCodexArguments(process.env.HOTLINE_CODEX_CLI_ARGS_JSON) ?? [];
   const authentication = await runExternal(command, [...baseArguments, "login", "status"]);
-  if (!authentication.stdout.includes("ChatGPT")) {
+  if (!`${authentication.stdout}\n${authentication.stderr}`.includes("ChatGPT")) {
     throw new Error("Codex must be signed in with ChatGPT subscription access");
   }
-  const mcpPath = fileURLToPath(new URL("./hotline-mcp.ts", import.meta.url));
+  const mcpPath = fileURLToPath(new URL("./hotline-mcp.js", import.meta.url));
   await runExternal(command, [
     ...baseArguments,
     "mcp",
