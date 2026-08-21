@@ -54,7 +54,7 @@ proxy.
 Install directly from the public repository, then connect it to Codex:
 
 ```bash
-npm install --global github:VihaanMotwani/hotline
+npm install --global https://github.com/VihaanMotwani/hotline/archive/refs/heads/main.tar.gz
 hotline setup
 ```
 

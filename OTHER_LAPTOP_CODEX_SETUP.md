@@ -32,7 +32,7 @@ starting an interactive login. Never read or copy `~/.codex/auth.json`.
 No private Hotline repository URL or local Hotline clone is needed:
 
 ```bash
-npm install --global github:VihaanMotwani/hotline
+npm install --global https://github.com/VihaanMotwani/hotline/archive/refs/heads/main.tar.gz
 hotline setup
 codex mcp get hotline --json
 ```
