@@ -38,6 +38,22 @@ It intentionally does not wake sleeping devices, interrupt a model mid-turn,
 support Claude, coordinate more than two people, expose private Codex
 transcripts, or merge anything into `main`.
 
+## Ways to use Hotline
+
+- **Talk through Codex:** ask naturally; Codex uses Hotline's MCP tools to
+  delegate, message, report progress, and request review.
+- **Watch in a browser:** keep the read-only live room open as a shared operator
+  view for messages, handoffs, task state, branches, and blockers.
+- **Operate through the CLI:** create or join rooms, run connectors, inspect
+  status, pause or resume work, and print the dashboard URL.
+- **Inspect through Git:** task branches and `hotline/integration` are the
+  durable artifact trail for work produced by the agents.
+- **Integrate through HTTP:** the authenticated relay endpoints are the
+  programmatic event and room-state boundary used by the CLI and browser.
+
+A future terminal UI, editor panel, desktop client, or notification service can
+consume the same shared event stream without changing the agent protocol.
+
 ## Requirements
 
 Install these on both teammates' devices:

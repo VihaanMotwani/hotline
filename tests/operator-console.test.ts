@@ -3,6 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { Script } from "node:vm";
 
 import { startRelayServer } from "../src/relay/server.ts";
 
@@ -81,6 +82,9 @@ test("the relay serves a live operator console for a room", async (t) => {
   assert.match(page, /\/history\?after=/);
   assert.match(page, /Shared coordination only/i);
   assert.doesNotMatch(page, new RegExp(room.memberToken));
+  const inlineScript = page.match(/<script>([\s\S]+)<\/script>/)?.[1];
+  assert.ok(inlineScript, "dashboard should include its live polling script");
+  assert.doesNotThrow(() => new Script(inlineScript));
 });
 
 async function postJson(
