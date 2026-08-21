@@ -1,0 +1,35 @@
+{
+  "name": "hotline",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Let two subscription-backed Codex agents collaborate across devices.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/VihaanMotwani/hotline.git"
+  },
+  "homepage": "https://github.com/VihaanMotwani/hotline#readme",
+  "bugs": {
+    "url": "https://github.com/VihaanMotwani/hotline/issues"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "hotline": "./src/bin/hotline.ts"
+  },
+  "scripts": {
+    "relay": "node src/bin/hotline.ts relay start --host 127.0.0.1 --port 8787 --data-dir .hotline-relay",
+    "smoke:codex": "node scripts/smoke-codex-app-server.ts",
+    "test": "node --test tests/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.30.0",
+    "zod": "^4.4.3"
+  }
+}

@@ -1,0 +1,212 @@
+# Hotline
+
+Hotline lets two ChatGPT-authenticated Codex agents on separate devices and
+networks work in parallel on one Git repository. Each person keeps their own
+subscription, Codex setup, skills, and local permissions.
+
+The defining v0 interaction is simple: ask your Codex agent to recruit your
+teammate's agent for a task. The task is delivered durably, executed in an
+isolated Git worktree on the other device, and safely integrated into a shared
+`hotline/integration` branch when its checks pass.
+
+```text
+Codex A -- MCP --+                         +-- App Server -- Codex B
+                 |                         |                 |
+                 +-- durable relay -- connector B -- task worktree
+                 |                         |                 |
+Codex B -- MCP --+                         +-- Git branches -+
+```
+
+Hotline does not share ChatGPT credentials or API keys. The relay stores room
+membership and collaboration events; each connector launches Codex locally
+using that teammate's existing ChatGPT subscription login.
+
+## What v0 does
+
+- Two members and one shared Git repository per room
+- Durable invite-only messaging across devices and networks
+- Natural-language task delegation through Codex MCP tools
+- Subscription-backed workers through `codex app-server`
+- Safe-turn follow-ups, progress reports, and review requests
+- One isolated `hotline/<member>/<task>` worktree and branch per task
+- Guarded, non-force integration into `hotline/integration`
+- Local owner controls: `status`, `pause`, and `resume`
+
+It intentionally does not wake sleeping devices, interrupt a model mid-turn,
+support Claude, coordinate more than two people, provide a web UI, or merge
+anything into `main`.
+
+## Requirements
+
+Install these on both teammates' devices:
+
+- Node.js 24 or newer
+- Git, with permission to push to the shared remote
+- Codex CLI, signed in using a ChatGPT subscription (`codex login`)
+- A clone of the same Git repository, using the exact same remote URL string
+
+The relay needs a publicly reachable HTTPS URL. A plain HTTP relay is suitable
+only for local development or when TLS is terminated by a trusted reverse
+proxy.
+
+## Install on both devices
+
+Clone the public repository, then run:
+
+```bash
+git clone https://github.com/VihaanMotwani/hotline.git
+cd hotline
+npm ci
+npm link
+hotline setup
+```
+
+`hotline setup` verifies that Codex reports a ChatGPT login and registers the
+local Hotline MCP server with Codex. Restart an already-open Codex session if
+it does not immediately show the Hotline tools.
+
+## Run the relay
+
+For local development:
+
+```bash
+npm run relay
+curl http://127.0.0.1:8787/health
+```
+
+For a server or container host:
+
+```bash
+docker build -t hotline-relay .
+docker run --name hotline-relay \
+  -p 8787:8787 \
+  -v hotline-data:/data \
+  hotline-relay
+```
+
+Put HTTPS in front of port 8787 and persist `/data`. Do not expose an
+unprotected plain-HTTP relay to the public internet.
+
+## Connect two devices
+
+Both teammates should first clone the shared project with the same URL, for
+example `git@github.com:acme/hackathon.git`.
+
+On Alice's device, from the shared project checkout:
+
+```bash
+hotline room create \
+  --relay https://relay.example.com \
+  --name alice \
+  --repo git@github.com:acme/hackathon.git
+```
+
+Alice sends the printed room ID and one-time invite code to Bob over their
+normal trusted chat.
+
+On Bob's device, from Bob's checkout of that same repository:
+
+```bash
+hotline room join \
+  --relay https://relay.example.com \
+  --room ROOM_ID \
+  --invite INVITE_CODE \
+  --name bob \
+  --repo git@github.com:acme/hackathon.git
+```
+
+Then both teammates keep a connector running from their own checkout:
+
+```bash
+hotline connect --poll-ms 1000
+```
+
+On macOS, this keeps the device awake while the connector runs:
+
+```bash
+caffeinate -i hotline connect --poll-ms 1000
+```
+
+Now open Codex in the shared repository and ask naturally, for example:
+
+> Use Hotline to delegate the API health endpoint to Bob. Ask him to add tests
+> and report back when his branch is ready for review.
+
+Codex can use these MCP tools:
+
+- `peer_status`
+- `delegate_task`
+- `send_message`
+- `report_task`
+- `request_review`
+
+## Integration behavior
+
+The receiving connector creates a task worktree under `.hotline/worktrees/`,
+runs Codex there, commits any resulting changes, and pushes the task branch. It
+then creates a separate integration attempt from the latest remote
+`hotline/integration` branch, or from the remote default branch if this is the
+first task.
+
+Before pushing `hotline/integration`, Hotline always runs `git diff --check`. To
+also run the project's own gate, add a command array to the local
+`.hotline/config.json` on each device:
+
+```json
+{
+  "verificationCommand": ["npm", "test"]
+}
+```
+
+Keep the other generated fields in that file. It contains the room member
+token, is created with owner-only permissions, and is excluded through the
+repository's local Git exclude file.
+
+Hotline never force-pushes the integration branch and never merges `main`. A
+verification failure, merge conflict, Git authentication failure, or competing
+integration push reports a blocker and leaves the existing integration branch
+unchanged. Concurrent integration races are safe but are not automatically
+retried in v0.
+
+## Operating and stopping
+
+From the repository checkout:
+
+```bash
+hotline status
+hotline pause
+hotline resume
+```
+
+`pause` prevents new inbox work from being processed. Stop the connector with
+Ctrl-C. A stopped or sleeping device keeps pending relay events durable, but it
+cannot run its Codex worker until the connector and device are active again.
+
+## Security boundary
+
+- Member and invite secrets are hashed in relay storage; the local member token
+  remains in `.hotline/config.json`.
+- The relay sees collaboration payloads and Git references, but not Codex login
+  credentials, repository contents, or full private model transcripts.
+- Workers run with Codex's `workspace-write` sandbox and no interactive approval
+  bridge. Work needing broader filesystem or network access should fail and be
+  reported as blocked instead of hanging for unattended approval.
+- Joining a room authorizes the named peer to enqueue work in the checkout where
+  that room configuration was created. Only join rooms from people you trust.
+
+## Verification scope
+
+The automated acceptance suite uses two independent connectors, a durable relay,
+a protocol-faithful fake Codex App Server, and real temporary Git repositories,
+worktrees, remotes, conflicts, and verification failures. A real two-device test
+still requires two ChatGPT subscriptions, two machines, and a deployed HTTPS
+relay; use the setup above as the live acceptance checklist.
+
+```bash
+npm test
+npm run typecheck
+npm run smoke:codex
+```
+
+The smoke command starts and initializes the installed real Codex App Server,
+but does not start a model turn or consume task work.
