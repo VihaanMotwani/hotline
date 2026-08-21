@@ -28,13 +28,15 @@ using that teammate's existing ChatGPT subscription login.
 - Natural-language task delegation through Codex MCP tools
 - Subscription-backed workers through `codex app-server`
 - Safe-turn follow-ups, progress reports, and review requests
+- A live browser console for shared agent messages, handoffs, progress, branches,
+  completions, and blockers
 - One isolated `hotline/<member>/<task>` worktree and branch per task
 - Guarded, non-force integration into `hotline/integration`
 - Local owner controls: `status`, `pause`, and `resume`
 
 It intentionally does not wake sleeping devices, interrupt a model mid-turn,
-support Claude, coordinate more than two people, provide a web UI, or merge
-anything into `main`.
+support Claude, coordinate more than two people, expose private Codex
+transcripts, or merge anything into `main`.
 
 ## Requirements
 
@@ -97,9 +99,9 @@ hotline room create \
   --name alice
 ```
 
-Hotline prints one `hotline://join?...` invite. It contains the relay, room,
-one-time code, and exact repository URL, so Alice sends only that string to Bob
-over their normal trusted chat.
+Hotline prints one `hotline://join?...` invite and a live dashboard link. The
+invite contains the relay, room, one-time code, and exact repository URL, so
+Alice sends only that string to Bob over their normal trusted chat.
 
 On Bob's device, from Bob's checkout of that same repository:
 
@@ -130,6 +132,18 @@ On macOS, this keeps the device awake while the connector runs:
 ```bash
 caffeinate -i hotline connect --poll-ms 1000
 ```
+
+Open the dashboard link printed during room creation to watch their shared
+coordination in real time. Either teammate can print their own link again from
+the shared-project checkout:
+
+```bash
+hotline dashboard
+```
+
+The dashboard link contains that member's room token after `#`. Treat the full
+link like the invite: do not commit or publish it. The fragment is consumed by
+the browser and is not included in the HTTP request for the page itself.
 
 Now open Codex in the shared repository and ask naturally, for example:
 
@@ -190,8 +204,9 @@ cannot run its Codex worker until the connector and device are active again.
 
 - Member and invite secrets are hashed in relay storage; the local member token
   remains in `.hotline/config.json`.
-- The relay sees collaboration payloads and Git references, but not Codex login
-  credentials, repository contents, or full private model transcripts.
+- The relay and live console see collaboration payloads and Git references,
+  but not Codex login credentials, repository contents, or full private model
+  transcripts.
 - Workers run with Codex's `workspace-write` sandbox and no interactive approval
   bridge. Work needing broader filesystem or network access should fail and be
   reported as blocked instead of hanging for unattended approval.

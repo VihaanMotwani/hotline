@@ -44,6 +44,13 @@ test("the owner can inspect, pause, and resume their connector", async (t) => {
     { memberName: "alice", paused: false, peer: null },
   );
 
+  const dashboard = await runCli(["dashboard", "--json"], alice);
+  assert.equal(dashboard.exitCode, 0, dashboard.stderr);
+  const dashboardUrl = new URL(JSON.parse(dashboard.stdout).dashboardUrl);
+  assert.equal(dashboardUrl.origin, relay.url);
+  assert.equal(dashboardUrl.pathname, `/rooms/${JSON.parse(created.stdout).roomId}`);
+  assert.match(dashboardUrl.hash, /^#token=[A-Za-z0-9_-]{32,}$/);
+
   const paused = await runCli(["pause", "--json"], alice);
   assert.equal(paused.exitCode, 0, paused.stderr);
   assert.deepEqual(JSON.parse(paused.stdout), { type: "connector.paused" });

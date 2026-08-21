@@ -3,6 +3,8 @@ import { mkdir, appendFile, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 
+import { renderOperatorConsole } from "./operator-console.ts";
+
 export interface RelayServer {
   url: string;
   close(): Promise<void>;
@@ -113,6 +115,15 @@ async function handleRequest(
       return sendJson(response, 200, { status: "ok" });
     }
 
+    const consoleMatch = request.url?.match(/^\/rooms\/([^/?]+)\/?$/);
+    if (request.method === "GET" && consoleMatch) {
+      const roomId = consoleMatch[1];
+      if (!roomId || !state.rooms.has(roomId)) {
+        return sendJson(response, 404, { error: "room not found" });
+      }
+      return sendHtml(response, 200, renderOperatorConsole(roomId));
+    }
+
     if (request.method === "POST" && request.url === "/v1/rooms") {
       const body = await readJson<CreateRoomRequest>(request);
       if (!body.memberName?.trim() || !body.repository?.trim()) {
@@ -198,6 +209,31 @@ async function handleRequest(
         { encoding: "utf8", mode: 0o600 },
       );
       return sendJson(response, 201, { roomId, memberId, memberToken });
+    }
+
+    const historyMatch = request.url?.match(/^\/v1\/rooms\/([^/?]+)\/history(?:\?.*)?$/);
+    if (request.method === "GET" && historyMatch) {
+      const roomId = historyMatch[1];
+      if (!roomId) return sendJson(response, 404, { error: "room not found" });
+      const member = authenticate(request, state, roomId);
+      if (!member) return sendJson(response, 401, { error: "invalid member token" });
+      const room = state.rooms.get(roomId);
+      if (!room) return sendJson(response, 404, { error: "room not found" });
+      const url = new URL(request.url ?? "", "http://relay.local");
+      const requestedAfter = Number.parseInt(url.searchParams.get("after") ?? "0", 10);
+      const after = Number.isFinite(requestedAfter) ? requestedAfter : 0;
+      const members = [...state.membersByTokenHash.values()]
+        .filter((candidate) => candidate.roomId === roomId)
+        .map(({ memberId, memberName }) => ({ memberId, memberName }));
+      const events = (state.eventsByRoom.get(roomId) ?? []).filter(
+        (event) => event.sequence > after,
+      );
+      return sendJson(response, 200, {
+        roomId,
+        repository: room.repository,
+        members,
+        events,
+      });
     }
 
     const eventCollectionMatch = request.url?.match(/^\/v1\/rooms\/([^/?]+)\/events(?:\?.*)?$/);
@@ -321,6 +357,16 @@ async function readJson<T>(request: IncomingMessage): Promise<T> {
 function sendJson(response: ServerResponse, statusCode: number, body: unknown): void {
   response.writeHead(statusCode, { "content-type": "application/json" });
   response.end(JSON.stringify(body));
+}
+
+function sendHtml(response: ServerResponse, statusCode: number, body: string): void {
+  response.writeHead(statusCode, {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+  });
+  response.end(body);
 }
 
 function digest(value: string): string {
