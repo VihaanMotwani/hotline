@@ -3,13 +3,15 @@ import { mkdtemp, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { test } from "node:test";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 
 import { startRelayServer } from "../src/relay/server.ts";
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cliPath = path.join(projectRoot, "src/bin/hotline.ts");
+const execute = promisify(execFile);
 
 test("user can create a repository-bound room through the CLI", async (t) => {
   const temporaryRoot = await mkdtemp(path.join(tmpdir(), "hotline-create-"));
@@ -20,6 +22,12 @@ test("user can create a repository-bound room through the CLI", async (t) => {
 
   const clientDirectory = path.join(temporaryRoot, "alice");
   await mkdir(clientDirectory);
+  await execute("git", ["init"], { cwd: clientDirectory });
+  await execute(
+    "git",
+    ["remote", "add", "origin", "https://github.com/example/hackathon.git"],
+    { cwd: clientDirectory },
+  );
 
   const result = await runCli(
     [
@@ -29,8 +37,6 @@ test("user can create a repository-bound room through the CLI", async (t) => {
       relay.url,
       "--name",
       "alice",
-      "--repo",
-      "https://github.com/example/hackathon.git",
       "--json",
     ],
     clientDirectory,
@@ -40,6 +46,18 @@ test("user can create a repository-bound room through the CLI", async (t) => {
   const output = JSON.parse(result.stdout);
   assert.match(output.roomId, /^[0-9a-f-]{36}$/);
   assert.match(output.inviteCode, /^[A-Za-z0-9_-]{20,}$/);
+  assert.match(output.invite, /^hotline:\/\/join\?/);
+
+  const inspected = await runCli(
+    ["invite", "inspect", output.invite, "--json"],
+    clientDirectory,
+  );
+  assert.equal(inspected.exitCode, 0, inspected.stderr);
+  assert.deepEqual(JSON.parse(inspected.stdout), {
+    relayUrl: relay.url,
+    roomId: output.roomId,
+    repository: "https://github.com/example/hackathon.git",
+  });
 
   const config = JSON.parse(
     await readFile(path.join(clientDirectory, ".hotline/config.json"), "utf8"),
@@ -94,16 +112,9 @@ test("a second user can join the same repository-bound room", async (t) => {
     [
       "room",
       "join",
-      "--relay",
-      relay.url,
-      "--room",
-      invitation.roomId,
-      "--invite",
-      invitation.inviteCode,
+      invitation.invite,
       "--name",
       "bob",
-      "--repo",
-      repository,
       "--json",
     ],
     bobDirectory,

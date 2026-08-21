@@ -43,20 +43,49 @@ async function main(): Promise<void> {
     await runRelay(parseFlags(arguments_.slice(2)));
     return;
   }
+  if (arguments_[0] === "invite" && arguments_[1] === "inspect") {
+    const invite = arguments_[2];
+    if (!invite) throw new Error("Usage: hotline invite inspect INVITE [--json]");
+    const flags = parseFlags(arguments_.slice(3));
+    const invitation = parseInvitation(invite);
+    const output = {
+      relayUrl: invitation.relayUrl,
+      roomId: invitation.roomId,
+      repository: invitation.repository,
+    };
+    process.stdout.write(
+      flags.has("json")
+        ? `${JSON.stringify(output)}\n`
+        : [
+            `Relay: ${output.relayUrl}`,
+            `Room: ${output.roomId}`,
+            `Repository: ${output.repository}`,
+          ].join("\n") + "\n",
+    );
+    return;
+  }
   const action = arguments_[1];
   if (arguments_[0] !== "room" || (action !== "create" && action !== "join")) {
     throw new Error(
-      "Usage: hotline room <create|join> --relay URL --name NAME --repo URL [options]",
+      "Usage: hotline room create --relay URL --name NAME [--repo URL] | hotline room join INVITE --name NAME",
     );
   }
 
-  const flags = parseFlags(arguments_.slice(2));
-  const relayUrl = requiredFlag(flags, "relay").replace(/\/$/, "");
+  const inviteArgument =
+    action === "join" && arguments_[2] && !arguments_[2].startsWith("--")
+      ? arguments_[2]
+      : undefined;
+  const flags = parseFlags(arguments_.slice(inviteArgument ? 3 : 2));
+  const invitation = inviteArgument ? parseInvitation(inviteArgument) : undefined;
+  const relayUrl = (invitation?.relayUrl ?? requiredFlag(flags, "relay")).replace(/\/$/, "");
   const memberName = requiredFlag(flags, "name");
-  const repository = requiredFlag(flags, "repo");
+  const repository =
+    invitation?.repository ?? optionalFlag(flags, "repo") ?? (await detectRepository());
 
-  const roomId = action === "join" ? requiredFlag(flags, "room") : undefined;
-  const inviteCode = action === "join" ? requiredFlag(flags, "invite") : undefined;
+  const roomId =
+    action === "join" ? invitation?.roomId ?? requiredFlag(flags, "room") : undefined;
+  const inviteCode =
+    action === "join" ? invitation?.inviteCode ?? requiredFlag(flags, "invite") : undefined;
   const endpoint = action === "create" ? "/v1/rooms" : `/v1/rooms/${roomId}/join`;
   const response = await fetch(`${relayUrl}${endpoint}`, {
     method: "POST",
@@ -91,16 +120,78 @@ async function main(): Promise<void> {
   if (flags.has("json")) {
     const output =
       action === "create"
-        ? { roomId: body.roomId, inviteCode: body.inviteCode }
+        ? {
+            roomId: body.roomId,
+            inviteCode: body.inviteCode,
+            invite: createInvitation({
+              relayUrl,
+              roomId: body.roomId,
+              inviteCode: requiredInviteCode(body),
+              repository,
+            }),
+          }
         : { roomId: body.roomId, memberName };
     process.stdout.write(`${JSON.stringify(output)}\n`);
   } else {
     const message =
       action === "create"
-        ? `Room ${body.roomId} created. Invite code: ${body.inviteCode}`
+        ? [
+            `Room ${body.roomId} created.`,
+            "Share this one-time invite with your teammate:",
+            createInvitation({
+              relayUrl,
+              roomId: body.roomId,
+              inviteCode: requiredInviteCode(body),
+              repository,
+            }),
+          ].join("\n\n")
         : `Joined room ${body.roomId} as ${memberName}`;
     process.stdout.write(`${message}\n`);
   }
+}
+
+interface HotlineInvitation {
+  relayUrl: string;
+  roomId: string;
+  inviteCode: string;
+  repository: string;
+}
+
+function createInvitation(invitation: HotlineInvitation): string {
+  const url = new URL("hotline://join");
+  url.searchParams.set("relay", invitation.relayUrl);
+  url.searchParams.set("room", invitation.roomId);
+  url.searchParams.set("invite", invitation.inviteCode);
+  url.searchParams.set("repo", invitation.repository);
+  return url.toString();
+}
+
+function parseInvitation(value: string): HotlineInvitation {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error("Invalid Hotline invite");
+  }
+  if (url.protocol !== "hotline:" || url.hostname !== "join") {
+    throw new Error("Invalid Hotline invite");
+  }
+  const requiredParameter = (name: string): string => {
+    const item = url.searchParams.get(name);
+    if (!item) throw new Error("Invalid Hotline invite");
+    return item;
+  };
+  return {
+    relayUrl: requiredParameter("relay"),
+    roomId: requiredParameter("room"),
+    inviteCode: requiredParameter("invite"),
+    repository: requiredParameter("repo"),
+  };
+}
+
+function requiredInviteCode(response: RoomMembershipResponse): string {
+  if (!response.inviteCode) throw new Error("Relay response is missing an invite code");
+  return response.inviteCode;
 }
 
 async function showStatus(flags: Map<string, string | true>): Promise<void> {
@@ -485,6 +576,22 @@ function requiredFlag(flags: Map<string, string | true>, name: string): string {
     throw new Error(`Missing required flag --${name}`);
   }
   return value;
+}
+
+function optionalFlag(flags: Map<string, string | true>, name: string): string | undefined {
+  const value = flags.get(name);
+  return typeof value === "string" ? value : undefined;
+}
+
+async function detectRepository(): Promise<string> {
+  try {
+    const result = await runExternal("git", ["remote", "get-url", "origin"]);
+    const repository = result.stdout.trim();
+    if (repository) return repository;
+  } catch {
+    // The user-facing error below covers non-Git directories and missing origins.
+  }
+  throw new Error("Missing --repo and unable to detect the Git origin from this directory");
 }
 
 main().catch((error: unknown) => {

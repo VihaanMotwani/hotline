@@ -51,13 +51,10 @@ proxy.
 
 ## Install on both devices
 
-Clone the public repository, then run:
+Install directly from the public repository, then connect it to Codex:
 
 ```bash
-git clone https://github.com/VihaanMotwani/hotline.git
-cd hotline
-npm ci
-npm link
+npm install --global github:VihaanMotwani/hotline
 hotline setup
 ```
 
@@ -89,31 +86,38 @@ unprotected plain-HTTP relay to the public internet.
 
 ## Connect two devices
 
-Both teammates should first clone the shared project with the same URL, for
-example `git@github.com:acme/hackathon.git`.
+Both teammates should have a clone of the shared project with the same `origin`
+URL. Hotline detects that URL from the current Git checkout.
 
 On Alice's device, from the shared project checkout:
 
 ```bash
 hotline room create \
   --relay https://relay.example.com \
-  --name alice \
-  --repo git@github.com:acme/hackathon.git
+  --name alice
 ```
 
-Alice sends the printed room ID and one-time invite code to Bob over their
-normal trusted chat.
+Hotline prints one `hotline://join?...` invite. It contains the relay, room,
+one-time code, and exact repository URL, so Alice sends only that string to Bob
+over their normal trusted chat.
 
 On Bob's device, from Bob's checkout of that same repository:
 
 ```bash
 hotline room join \
-  --relay https://relay.example.com \
-  --room ROOM_ID \
-  --invite INVITE_CODE \
-  --name bob \
-  --repo git@github.com:acme/hackathon.git
+  'hotline://join?…' \
+  --name bob
 ```
+
+Bob can inspect the non-secret routing details before joining:
+
+```bash
+hotline invite inspect 'hotline://join?…' --json
+```
+
+For agent-led setup on the other laptop, give its Codex the invite and the
+[laptop-2 runbook](./OTHER_LAPTOP_CODEX_SETUP.md). It should ask you for no
+other Hotline values.
 
 Then both teammates keep a connector running from their own checkout:
 

@@ -36,6 +36,31 @@ test("setup verifies subscription auth and installs the Hotline MCP server", asy
   ]);
 });
 
+test("the installable package exposes a compiled JavaScript CLI", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "hotline-package-cli-"));
+  const manifest = JSON.parse(
+    await readFile(path.join(projectRoot, "package.json"), "utf8"),
+  ) as { bin: { hotline: string } };
+  assert.match(manifest.bin.hotline, /\.js$/);
+
+  const result = await runPackagedCli(
+    manifest.bin.hotline,
+    [
+      "invite",
+      "inspect",
+      "hotline://join?relay=https%3A%2F%2Frelay.example.com&room=room-1&invite=secret&repo=git%40github.com%3Aacme%2Fproject.git",
+      "--json",
+    ],
+    root,
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    relayUrl: "https://relay.example.com",
+    roomId: "room-1",
+    repository: "git@github.com:acme/project.git",
+  });
+});
+
 async function runCli(
   arguments_: string[],
   cwd: string,
@@ -45,6 +70,30 @@ async function runCli(
     const child = spawn(process.execPath, [cliPath, ...arguments_], {
       cwd,
       env: { ...process.env, NO_COLOR: "1", ...environment },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => (stdout += chunk));
+    child.stderr.on("data", (chunk: string) => (stderr += chunk));
+    child.on("error", reject);
+    child.on("close", (exitCode) =>
+      resolve({ exitCode: exitCode ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }),
+    );
+  });
+}
+
+async function runPackagedCli(
+  relativeCliPath: string,
+  arguments_: string[],
+  cwd: string,
+): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.join(projectRoot, relativeCliPath), ...arguments_], {
+      cwd,
+      env: { ...process.env, NO_COLOR: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

@@ -16,9 +16,16 @@
     "node": ">=24"
   },
   "bin": {
-    "hotline": "./src/bin/hotline.ts"
+    "hotline": "./dist/bin/hotline.js"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "OTHER_LAPTOP_CODEX_SETUP.md"
+  ],
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "relay": "node src/bin/hotline.ts relay start --host 127.0.0.1 --port 8787 --data-dir .hotline-relay",
     "smoke:codex": "node scripts/smoke-codex-app-server.ts",
     "test": "node --test tests/*.test.ts",
