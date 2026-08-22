@@ -13,6 +13,14 @@ Hotline is one small Docker service. It needs:
 - automatic restart after a crash or host reboot; and
 - a route to the container's HTTP port.
 
+## One-click Railway deployment
+
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/OliSA5)
+
+The template creates a public Hotline relay and attaches a persistent volume at
+`/data`. Railway builds deployments from the public `VihaanMotwani/hotline`
+repository's `main` branch.
+
 The container listens on the hosting provider's `PORT` environment variable, or
 port `8787` when that variable is absent. `GET /health` returns HTTP 200 when the
 relay is ready.

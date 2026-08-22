@@ -86,6 +86,11 @@ One teammate hosts the relay once. Both teammates then connect to its HTTPS URL;
 neither teammate shares a ChatGPT login or keeps the other person's agent
 credentials.
 
+[![Deploy on Railway](https://railway.com/button.svg)](https://railway.com/deploy/OliSA5)
+
+The Railway template creates the relay, gives it a public HTTPS address, and
+attaches persistent storage at `/data` so rooms and messages survive restarts.
+
 For local development:
 
 ```bash
