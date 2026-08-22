@@ -80,7 +80,11 @@ hotline setup
 local Hotline MCP server with Codex. Restart an already-open Codex session if
 it does not immediately show the Hotline tools.
 
-## Run the relay
+## Host the relay
+
+One teammate hosts the relay once. Both teammates then connect to its HTTPS URL;
+neither teammate shares a ChatGPT login or keeps the other person's agent
+credentials.
 
 For local development:
 
@@ -89,18 +93,23 @@ npm run relay
 curl http://127.0.0.1:8787/health
 ```
 
-For a server or container host:
+For a machine with Docker:
 
 ```bash
-docker build -t hotline-relay .
-docker run --name hotline-relay \
-  -p 8787:8787 \
-  -v hotline-data:/data \
-  hotline-relay
+docker compose up --build --detach
+curl http://127.0.0.1:8787/health
 ```
 
-Put HTTPS in front of port 8787 and persist `/data`. Do not expose an
-unprotected plain-HTTP relay to the public internet.
+The Compose setup restarts Hotline automatically and stores its rooms and
+messages in a named volume. `docker compose down` stops the relay without
+deleting that volume. Never run `docker compose down --volumes` unless you mean
+to erase the relay's stored state.
+
+To make the relay reachable across networks, deploy the same container to a
+Docker-capable host with a persistent `/data` volume and an HTTPS hostname. See
+[Self-hosting Hotline](./SELF_HOSTING.md) for the short deployment contract,
+upgrades, backups, and the live restart check. Do not expose an unprotected
+plain-HTTP relay to the public internet.
 
 ## Connect two devices
 
@@ -241,7 +250,12 @@ relay; use the setup above as the live acceptance checklist.
 npm test
 npm run typecheck
 npm run smoke:codex
+npm run test:self-host
 ```
 
 The smoke command starts and initializes the installed real Codex App Server,
 but does not start a model turn or consume task work.
+
+`npm run test:self-host` builds the real container, creates a room and message,
+restarts it twice, and confirms members, history, pending delivery, and
+acknowledgements survive.

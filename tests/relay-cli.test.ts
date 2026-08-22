@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, mkdtemp } from "node:fs/promises";
+import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import readline from "node:readline";
@@ -58,6 +59,33 @@ test("the relay can run as a standalone CLI process", async (t) => {
   assert.equal(relay.exitCode, 0);
 });
 
+test("the relay listens on the hosting provider PORT when --port is omitted", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "hotline-relay-port-"));
+  const port = await findAvailablePort();
+  const relay = spawn(
+    process.execPath,
+    [
+      cliPath,
+      "relay",
+      "start",
+      "--host",
+      "127.0.0.1",
+      "--data-dir",
+      path.join(root, "relay-data"),
+      "--json",
+    ],
+    {
+      cwd: root,
+      env: { ...process.env, PORT: String(port) },
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+  t.after(() => stop(relay));
+  const lines = readline.createInterface({ input: relay.stdout });
+  const ready = await waitForJsonLine(lines, (line) => line.type === "relay.ready");
+  assert.equal(ready.url, `http://127.0.0.1:${port}`);
+});
+
 async function waitForJsonLine(
   lines: readline.Interface,
   predicate: (line: Record<string, unknown>) => boolean,
@@ -100,4 +128,20 @@ async function runCli(
       resolve({ exitCode: exitCode ?? 1, stdout: stdout.trim(), stderr: stderr.trim() }),
     );
   });
+}
+
+async function findAvailablePort(): Promise<number> {
+  const server = net.createServer();
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("Could not allocate a local port");
+  }
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => (error ? reject(error) : resolve()));
+  });
+  return address.port;
 }

@@ -1,0 +1,9 @@
+.git
+.hotline
+.hotline-relay
+.codex
+node_modules
+coverage
+*.log
+.DS_Store
+Hotline-Bob-*.md
