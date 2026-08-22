@@ -27,6 +27,8 @@
     "build": "tsc -p tsconfig.build.json",
     "relay": "node src/bin/hotline.ts relay start --host 127.0.0.1 --port 8787 --data-dir .hotline-relay",
     "smoke:codex": "node scripts/smoke-codex-app-server.ts",
+    "test:self-host": "node scripts/verify-self-hosting.ts",
+    "test:self-host:railway": "node scripts/verify-railway-deployment.ts",
     "test": "node --test tests/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

@@ -250,9 +250,10 @@ async function runRelay(flags) {
     const hostValue = flags.get("host");
     const portValue = flags.get("port");
     const host = typeof hostValue === "string" ? hostValue : "127.0.0.1";
-    const port = typeof portValue === "string" ? Number.parseInt(portValue, 10) : 8787;
+    const configuredPort = typeof portValue === "string" ? portValue : process.env.PORT;
+    const port = configuredPort === undefined ? 8787 : Number.parseInt(configuredPort, 10);
     if (!Number.isInteger(port) || port < 0 || port > 65_535) {
-        throw new Error("--port must be an integer between 0 and 65535");
+        throw new Error("PORT or --port must be an integer between 0 and 65535");
     }
     const relay = await startRelayServer({
         dataDirectory: requiredFlag(flags, "data-dir"),

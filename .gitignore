@@ -3,5 +3,7 @@ node_modules/
 .hotline-relay/
 coverage/
 *.log
+.DS_Store
+Hotline-Bob-*.md
 outputs/
 work/

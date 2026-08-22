@@ -1,8 +1,11 @@
 .git
 .hotline
 .hotline-relay
-coverage
-dist
+.codex
 node_modules
-npm-debug.log
+dist
+coverage
 tests
+*.log
+.DS_Store
+Hotline-Bob-*.md
