@@ -5,12 +5,13 @@ import { promisify } from "node:util";
 const execute = promisify(execFile);
 export async function prepareTaskWorktree(options) {
     await git(options.repositoryRoot, ["rev-parse", "--show-toplevel"]);
+    const baseCommit = (await gitOutput(options.repositoryRoot, ["rev-parse", "HEAD"])).trim();
     const taskSlug = slug(options.taskId).slice(0, 12);
     const branch = `hotline/${slug(options.memberName)}/${taskSlug}`;
     const directory = path.join(options.repositoryRoot, ".hotline", "worktrees", taskSlug);
     await mkdir(path.dirname(directory), { recursive: true });
     await git(options.repositoryRoot, ["worktree", "add", "-b", branch, directory, "HEAD"]);
-    return { directory, branch };
+    return { directory, branch, baseCommit };
 }
 export async function integrateTaskWorktree(options) {
     const status = await gitOutput(options.worktree.directory, ["status", "--porcelain"]);
@@ -23,6 +24,14 @@ export async function integrateTaskWorktree(options) {
         ]);
     }
     const commit = (await gitOutput(options.worktree.directory, ["rev-parse", "HEAD"])).trim();
+    const changedFiles = await gitOutput(options.worktree.directory, [
+        "diff",
+        "--name-only",
+        `${options.worktree.baseCommit}..${commit}`,
+    ]);
+    if (!changedFiles.trim()) {
+        throw new Error("Remote task produced no changes");
+    }
     await git(options.worktree.directory, [
         "push",
         "--set-upstream",

@@ -300,7 +300,6 @@ async function connectOnce(flags, suppressEmptyOutput = false) {
                     title: requiredString(event.payload, "title"),
                     instructions: requiredString(event.payload, "instructions"),
                     hotlineConfigPath: configPath,
-                    threadId: config.workerThreadId,
                     command: process.env.HOTLINE_CODEX_COMMAND,
                     arguments: parseCodexArguments(process.env.HOTLINE_CODEX_ARGS_JSON),
                 });
