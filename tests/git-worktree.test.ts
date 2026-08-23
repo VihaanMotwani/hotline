@@ -173,6 +173,85 @@ test("passing task work is pushed and merged into the shared integration branch"
   assert.equal((await git(["-C", bob, "status", "--porcelain"])).stdout, "");
 });
 
+test("a delegated task that produces no changes is blocked before push or integration", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "hotline-noop-"));
+  const remote = path.join(root, "remote.git");
+  const alice = path.join(root, "alice");
+  const bob = path.join(root, "bob");
+  await git(["init", "--bare", remote]);
+  await git(["clone", remote, alice]);
+  await git(["-C", alice, "config", "user.name", "Alice"]);
+  await git(["-C", alice, "config", "user.email", "alice@example.test"]);
+  await writeFile(path.join(alice, "README.md"), "# Demo\n", "utf8");
+  await git(["-C", alice, "add", "README.md"]);
+  await git(["-C", alice, "commit", "-m", "initial"]);
+  await git(["-C", alice, "branch", "-M", "main"]);
+  await git(["-C", alice, "push", "-u", "origin", "main"]);
+  await git(["--git-dir", remote, "symbolic-ref", "HEAD", "refs/heads/main"]);
+  await git(["clone", remote, bob]);
+  await git(["-C", bob, "config", "user.name", "Bob"]);
+  await git(["-C", bob, "config", "user.email", "bob@example.test"]);
+
+  const relay = await startRelayServer({ dataDirectory: path.join(root, "relay") });
+  t.after(() => relay.close());
+  const created = await runCli(
+    ["room", "create", "--relay", relay.url, "--name", "alice", "--repo", remote, "--json"],
+    alice,
+  );
+  assert.equal(created.exitCode, 0, created.stderr);
+  const invitation = JSON.parse(created.stdout);
+  const joined = await runCli(
+    [
+      "room",
+      "join",
+      "--relay",
+      relay.url,
+      "--room",
+      invitation.roomId,
+      "--invite",
+      invitation.inviteCode,
+      "--name",
+      "bob",
+      "--repo",
+      remote,
+      "--json",
+    ],
+    bob,
+  );
+  assert.equal(joined.exitCode, 0, joined.stderr);
+
+  await callMcp(alice, "delegate_task", {
+    title: "Make a required change",
+    instructions: "Complete the task with a repository change.",
+  });
+  const connected = await runCli(["connect", "--once", "--json"], bob, {
+    HOTLINE_CODEX_COMMAND: process.execPath,
+    HOTLINE_CODEX_ARGS_JSON: JSON.stringify([fakeCodexPath]),
+    HOTLINE_FAKE_CODEX_LOG: path.join(root, "fake-codex.jsonl"),
+  });
+  assert.equal(connected.exitCode, 0, connected.stderr);
+
+  const aliceConnect = await runCli(["connect", "--once", "--json"], alice);
+  assert.equal(aliceConnect.exitCode, 0, aliceConnect.stderr);
+  const events = JSON.parse(aliceConnect.stdout);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "task.blocked");
+  assert.match(events[0].payload.reason, /produced no changes/i);
+  await assert.rejects(
+    git(["--git-dir", remote, "show-ref", "--verify", "refs/heads/hotline/integration"]),
+  );
+  const remoteTaskBranches = (
+    await git([
+      "--git-dir",
+      remote,
+      "for-each-ref",
+      "--format=%(refname:short)",
+      "refs/heads/hotline/bob",
+    ])
+  ).stdout.trim();
+  assert.equal(remoteTaskBranches, "");
+});
+
 test("failed verification blocks the task without changing the integration branch", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "hotline-blocked-"));
   const remote = path.join(root, "remote.git");

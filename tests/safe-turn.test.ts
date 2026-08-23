@@ -103,6 +103,77 @@ test("a follow-up message resumes the peer worker at a safe turn boundary", asyn
   );
 });
 
+test("a separate delegated task starts a fresh Codex thread", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "hotline-fresh-task-thread-"));
+  const relay = await startRelayServer({ dataDirectory: path.join(root, "relay") });
+  t.after(() => relay.close());
+  const alice = path.join(root, "alice");
+  const bob = path.join(root, "bob");
+  await Promise.all([mkdir(alice), mkdir(bob)]);
+  const repository = "https://github.com/example/hackathon.git";
+
+  const created = await runCli(
+    ["room", "create", "--relay", relay.url, "--name", "alice", "--repo", repository, "--json"],
+    alice,
+  );
+  assert.equal(created.exitCode, 0, created.stderr);
+  const invitation = JSON.parse(created.stdout);
+  const joined = await runCli(
+    [
+      "room",
+      "join",
+      "--relay",
+      relay.url,
+      "--room",
+      invitation.roomId,
+      "--invite",
+      invitation.inviteCode,
+      "--name",
+      "bob",
+      "--repo",
+      repository,
+      "--json",
+    ],
+    bob,
+  );
+  assert.equal(joined.exitCode, 0, joined.stderr);
+
+  const logPath = path.join(root, "fake-codex.jsonl");
+  const workerEnvironment = {
+    HOTLINE_CODEX_COMMAND: process.execPath,
+    HOTLINE_CODEX_ARGS_JSON: JSON.stringify([fakeCodexPath]),
+    HOTLINE_FAKE_CODEX_LOG: logPath,
+    HOTLINE_SKIP_GIT: "1",
+  };
+
+  await callMcp(alice, "delegate_task", {
+    title: "Build the health endpoint",
+    instructions: "Add GET /health.",
+  });
+  const firstTurn = await runCli(["connect", "--once", "--json"], bob, workerEnvironment);
+  assert.equal(firstTurn.exitCode, 0, firstTurn.stderr);
+  const firstCompletion = await runCli(["connect", "--once", "--json"], alice);
+  assert.equal(firstCompletion.exitCode, 0, firstCompletion.stderr);
+
+  await callMcp(alice, "delegate_task", {
+    title: "Build the version endpoint",
+    instructions: "Add GET /version.",
+  });
+  const secondTurn = await runCli(["connect", "--once", "--json"], bob, workerEnvironment);
+  assert.equal(secondTurn.exitCode, 0, secondTurn.stderr);
+
+  const appServerMessages = (await readFile(logPath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    appServerMessages
+      .filter((message) => message.method === "thread/start" || message.method === "thread/resume")
+      .map((message) => message.method),
+    ["thread/start", "thread/start"],
+  );
+});
+
 async function callMcp(
   cwd: string,
   name: string,

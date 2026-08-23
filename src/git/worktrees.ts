@@ -27,12 +27,14 @@ export interface IntegrationResult {
 export interface TaskWorktree {
   directory: string;
   branch: string;
+  baseCommit: string;
 }
 
 export async function prepareTaskWorktree(
   options: PrepareTaskWorktreeOptions,
 ): Promise<TaskWorktree> {
   await git(options.repositoryRoot, ["rev-parse", "--show-toplevel"]);
+  const baseCommit = (await gitOutput(options.repositoryRoot, ["rev-parse", "HEAD"])).trim();
   const taskSlug = slug(options.taskId).slice(0, 12);
   const branch = `hotline/${slug(options.memberName)}/${taskSlug}`;
   const directory = path.join(
@@ -43,7 +45,7 @@ export async function prepareTaskWorktree(
   );
   await mkdir(path.dirname(directory), { recursive: true });
   await git(options.repositoryRoot, ["worktree", "add", "-b", branch, directory, "HEAD"]);
-  return { directory, branch };
+  return { directory, branch, baseCommit };
 }
 
 export async function integrateTaskWorktree(
@@ -59,6 +61,14 @@ export async function integrateTaskWorktree(
     ]);
   }
   const commit = (await gitOutput(options.worktree.directory, ["rev-parse", "HEAD"])).trim();
+  const changedFiles = await gitOutput(options.worktree.directory, [
+    "diff",
+    "--name-only",
+    `${options.worktree.baseCommit}..${commit}`,
+  ]);
+  if (!changedFiles.trim()) {
+    throw new Error("Remote task produced no changes");
+  }
   await git(options.worktree.directory, [
     "push",
     "--set-upstream",
